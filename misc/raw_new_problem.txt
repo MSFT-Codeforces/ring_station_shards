@@ -1,0 +1,249 @@
+## Problem — Candies on a Circle with Toll Roads
+
+There are **n** booths placed on a circle, numbered **1..n** clockwise (booth **n** is adjacent to booth **1**).
+
+- Booth **i** sells candies for **a[i]** burles each (unlimited supply).
+- Moving from booth **i** to the next booth clockwise costs **b[i]** burles  
+  (from **i** to **i+1**, and from **n** to **1**).
+
+Polycarp starts at booth **1** with **T** burles and repeatedly does the following:
+
+1. At the current booth **i**, if he has at least **a[i]** burles, he buys **exactly one** candy (spending **a[i]**). Otherwise he buys nothing.
+2. Then, if he has at least **b[i]** burles, he pays **b[i]** and moves to the next booth clockwise.
+3. If he cannot pay **b[i]**, the process stops immediately.
+
+Compute the total number of candies Polycarp buys.
+
+---
+
+### Input Format
+- First line: integers **n** and **T**  
+  (1 ≤ n ≤ 2·10^5, 1 ≤ T ≤ 10^18)
+- Second line: **n** integers **a1..an**  
+  (1 ≤ ai ≤ 10^9)
+- Third line: **n** integers **b1..bn**  
+  (1 ≤ bi ≤ 10^9)
+
+### Output Format
+Print one integer — the total number of candies bought.
+
+---
+
+## Editorial
+
+### Key observation: removing booths
+Polycarp’s money never increases. Therefore, if at some visit to booth **i** he has **T < a[i]**, then he will **never** be able to buy a candy at booth **i** later. We can permanently mark such a booth as **dead**:
+
+- Dead booth: contributes **0** to future candy sums/counts.
+- Important: even if a booth is dead, Polycarp still stands on it and must pay its toll **b[i]** to move on.
+
+So only the set of *alive* booths (still buyable in principle) changes over time; all tolls are fixed.
+
+---
+
+### Full-lap fast-forward
+Let:
+
+- **W = sum(b[i])** — total walking cost of one full lap (constant).
+- **S = sum(a[i]) over alive booths** — cost to buy one candy from every alive booth in a full lap (dynamic).
+- **K = number of alive booths** (dynamic).
+
+If **W + S ≤ T**, then Polycarp can complete a full lap:
+- he pays all tolls once (cost **W**),
+- he buys once at every alive booth (cost **S**),
+- so one lap costs **W + S** and gives **K** candies.
+
+Hence we can fast-forward:
+- `q = T / (W + S)`
+- answer `+= q * K`
+- `T %= (W + S)`
+
+This avoids simulating many rotations.
+
+---
+
+### When a full lap is impossible: jump to the next “blocking” booth
+If **W + S > T**, Polycarp cannot finish a lap while buying from all alive booths.
+
+From the current position `pos`, consider processing a segment of consecutive booths `[pos, m)` (within the next `n` positions along the circle), where for each booth in the segment:
+- if it is alive, Polycarp buys one candy,
+- then he pays the toll to leave it.
+
+The exact cost to process `[pos, m)` is:
+```
+aliveCandySum(pos, m) + walkSum(pos, m)
+```
+where:
+- `aliveCandySum(pos, m)` is the sum of `a[i]` over alive booths in `[pos, m)`,
+- `walkSum(pos, m)` is the sum of `b[i]` over all booths in `[pos, m)` (tolls for leaving them).
+
+This cost is monotone in `m`, so we binary search the **maximum** `m` such that it is ≤ `T`, apply it at once, and arrive at booth `m`.
+
+Now consider the booth `x = m % n` we are standing on:
+- If `x` is **alive** and `T < a[x]`, we remove it (dead forever). This matches the real process: he cannot buy there now and will never be able to later.
+- Otherwise, if `x` is alive and `T ≥ a[x]`, he buys one candy there.
+- Then he tries to pay `b[x]` to move; if impossible, the process ends.
+
+**Crucial fact (for efficiency):** In this “full lap impossible” branch, after jumping to maximal `m`, either the process stops, or the current alive booth is unaffordable and gets removed. So this branch can happen at most **n** times with removals, plus one final stopping time.
+
+---
+
+### Data structures
+We need fast circular range sum/count over alive booths:
+
+- Use a doubled array of length `2n` (index `i` corresponds to booth `i % n`).
+- Maintain two Fenwick trees (BIT) over `2n`:
+  - `bitSum`: stores `a[i]` for alive booths (0 if dead),
+  - `bitCnt`: stores 1 for alive booths (0 if dead).
+- Toll costs never change, so store prefix sums over doubled `b` to answer `walkSum(l, r)` in O(1).
+
+Then any circular interval of length `n` becomes a normal interval `[pos, pos+n)` in the doubled array.
+
+---
+
+### Complexity
+- Each booth is removed at most once ⇒ at most **n** removals.
+- Each removal iteration does a binary search with BIT queries ⇒ **O(log² n)**.
+- Full-lap fast-forward steps are cheap.
+
+Total time: **O(n log² n)**, memory: **O(n)**.
+
+---
+
+## Reference Implementation (C++17)
+
+```cpp
+#include <bits/stdc++.h>
+using namespace std;
+
+struct BIT {
+    int n;
+    vector<long long> bit;
+    BIT(int n = 0) { init(n); }
+
+    void init(int n_) {
+        n = n_;
+        bit.assign(n + 1, 0);
+    }
+
+    // add v at index idx (0-based)
+    void add(int idx, long long v) {
+        for (int i = idx + 1; i <= n; i += i & -i) bit[i] += v;
+    }
+
+    // sum of [0, r), r in [0..n]
+    long long sumPrefix(int r) const {
+        long long res = 0;
+        for (int i = r; i > 0; i -= i & -i) res += bit[i];
+        return res;
+    }
+
+    // sum of [l, r)
+    long long sumRange(int l, int r) const {
+        return sumPrefix(r) - sumPrefix(l);
+    }
+};
+
+int main() {
+    ios::sync_with_stdio(false);
+    cin.tie(nullptr);
+
+    int n;
+    long long T;
+    cin >> n >> T;
+
+    vector<int> a(n), b(n);
+    for (int i = 0; i < n; i++) cin >> a[i];
+    for (int i = 0; i < n; i++) cin >> b[i];
+
+    // Toll prefix sums over doubled b
+    vector<long long> prefB(2 * n + 1, 0);
+    for (int i = 0; i < 2 * n; i++) {
+        prefB[i + 1] = prefB[i] + b[i % n];
+    }
+    auto walkSum = [&](int l, int r) -> long long {
+        return prefB[r] - prefB[l];
+    };
+    long long totalWalk = prefB[n]; // W
+
+    // BITs for alive booths over doubled array
+    BIT bitCnt(2 * n), bitSum(2 * n);
+    vector<char> alive(n, 1);
+    int aliveLeft = n;
+
+    for (int i = 0; i < n; i++) {
+        bitCnt.add(i, 1);
+        bitCnt.add(i + n, 1);
+        bitSum.add(i, a[i]);
+        bitSum.add(i + n, a[i]);
+    }
+
+    long long ans = 0;
+    int pos = 0; // 0-based current booth
+
+    while (aliveLeft > 0) {
+        long long aliveSumLap = bitSum.sumRange(pos, pos + n); // S
+        long long lapCost = totalWalk + aliveSumLap;           // W + S
+
+        // Fast-forward full laps if possible
+        if (lapCost <= T) {
+            long long q = T / lapCost;
+            ans += (long long)((__int128)q * aliveLeft);
+            T   -= (long long)((__int128)q * lapCost);
+            continue;
+        }
+
+        // Binary search maximum m in [pos, pos+n] such that:
+        // aliveCandySum(pos,m) + walkSum(pos,m) <= T
+        int lo = pos, hi = pos + n + 1; // lo feasible, hi exclusive
+        long long basePrefix = bitSum.sumPrefix(pos);
+
+        while (hi - lo > 1) {
+            int mid = (lo + hi) / 2;
+            long long buyCost = bitSum.sumPrefix(mid) - basePrefix;
+            long long moveCost = walkSum(pos, mid);
+            if (buyCost + moveCost <= T) lo = mid;
+            else hi = mid;
+        }
+
+        int m = lo;
+
+        // Apply segment [pos, m)
+        if (m > pos) {
+            long long buyCost = bitSum.sumRange(pos, m);
+            long long moveCost = walkSum(pos, m);
+            long long got = bitCnt.sumRange(pos, m);
+
+            ans += got;
+            T -= (buyCost + moveCost);
+            pos = m % n;
+        } else {
+            pos %= n;
+        }
+
+        // Process the current booth pos (exactly as in the statement)
+        if (alive[pos] && T >= a[pos]) {
+            T -= a[pos];
+            ans++;
+        } else if (alive[pos]) {
+            // cannot buy here ever again => remove
+            alive[pos] = 0;
+            aliveLeft--;
+            bitCnt.add(pos, -1);
+            bitCnt.add(pos + n, -1);
+            bitSum.add(pos, -a[pos]);
+            bitSum.add(pos + n, -a[pos]);
+
+            if (aliveLeft == 0) break; // no more candies possible
+        }
+
+        // Attempt to move to next booth
+        if (T < b[pos]) break;
+        T -= b[pos];
+        pos = (pos + 1) % n;
+    }
+
+    cout << ans << "\n";
+    return 0;
+}
+```

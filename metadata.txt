@@ -1,0 +1,9 @@
+# Metadata
+**Category:** - Coding
+**Topic:** - Competitive Programming
+**Subtopic:** - ["Basic Data Structures", "Arrays and Lists", "Searching Algorithms", "Greedy Algorithms", "Algorithm Complexity and Big O Notation"]
+**Difficulty:** - Hard
+**Languages:** - C++
+**Number of Approaches:** - 4, ($O(T)$ -> $O(n^2)$ -> $O(n\sqrt{n})$ -> $O(n\log^2 n)$, ...)
+**Number of Chains:** - 7
+**Model-Breaking:** - True

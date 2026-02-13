@@ -1,0 +1,77 @@
+
+You are an expert competitive programmer. 
+You will be provided with a problem statement, first analyze the problem, then provide your solution in C++. 
+Consider edge cases, time complexity, and space complexity. 
+Make sure your solution handles all constraints mentioned in the problem. 
+Your final solution should be a complete, compilable C++ program in a cpp codeblock.
+
+**Ring Station Shards**
+
+A space station has $n$ docking bays arranged in a ring, numbered $1$ to $n$ clockwise (bay $n$ is followed by bay $1$).
+
+For each bay $i$:
+
+- When you are at bay $i$, you may buy **exactly one** data shard (the bay has unlimited stock). It costs $p_i$ credits.
+- To travel clockwise from bay $i$ to the next bay, you must pay an airlock fee $f_i$ credits.
+
+An explorer starts at bay $1$ with $T$ credits and repeatedly performs the following actions at the current bay $i$:
+
+1. If they have at least $p_i$ credits, they buy **one** shard and spend $p_i$ credits; otherwise they buy nothing.
+2. If they have at least $f_i$ credits, they spend $f_i$ credits and move to the next bay clockwise.
+3. If they cannot pay $f_i$, the expedition ends immediately.
+
+Compute the total number of shards bought.
+
+**Input Format:-**
+
+- The first line contains two integers $n$ and $T$.
+- The second line contains $n$ integers $p_1, p_2, \dots, p_n$.
+- The third line contains $n$ integers $f_1, f_2, \dots, f_n$.
+
+**Output Format:-**
+
+Print one integer: the total number of shards purchased.
+
+**Constraints:-**
+
+- $1 \le n \le 2 \cdot 10^5$
+- $1 \le T \le 10^{18}$
+- $1 \le p_i \le 10^9$
+- $1 \le f_i \le 10^9$
+
+**Examples:-**
+ - **Input:**
+```
+1 20
+5
+3
+```
+
+ - **Output:**
+```
+2
+```
+
+ - **Input:**
+```
+3 10
+2 5 4
+1 1 1
+```
+
+ - **Output:**
+```
+2
+```
+
+ - **Input:**
+```
+2 100
+3 4
+1 2
+```
+
+ - **Output:**
+```
+20
+```

@@ -1,0 +1,52 @@
+### 1) Input range boundaries (minimum/maximum)
+
+- **Minimum `n`: `n = 1`** (degenerate ring). Every move returns to bay 1, so the process is a repeated loop on one index. This often breaks solutions that assume “next index differs” or mishandle wrap-around.
+- **Minimum `T`: `T = 1`** with various relations between `(p1, f1)`:
+  - can buy but can’t move (`T ≥ p1` and `T < f1`),
+  - can move but can’t buy (`T < p1` and `T ≥ f1`),
+  - can do neither (`T < min(p1,f1)`).
+- **Maximum `n`: `2·10^5`** to force linear/`O(n log n)` solutions and expose extra-factor loops.
+- **Maximum `T`: `10^18`** to create extremely long runs (up to ~`T / min(f_i)` moves; since `f_i ≥ 1`, that can be ~`10^18`), which kills any step-by-step simulation.
+- **Maximum `p_i`, `f_i`: `10^9`** to test 64-bit arithmetic in cumulative sums and comparisons.
+
+---
+
+### 2) Structural edge cases (array patterns)
+
+- **All equal:** `p_i = c`, `f_i = d`. Good for verifying the basic loop logic, buy-then-move order, and ring wrap-around.
+- **Monotone patterns:**
+  - increasing `p_i`: you buy early, then progressively stop buying as money falls.
+  - decreasing `p_i`: you may be unable to buy at early expensive bays but buy later at cheaper bays (tests that “can’t buy now” doesn’t imply “can’t buy later at other bays”).
+- **Alternating extremes:** e.g., cheap/expensive `p_i` alternating, and/or cheap/expensive `f_i` alternating. Exposes incorrect batching or assumptions of smooth behavior.
+- **Mostly duplicates with one outlier:**
+  - one huge `f_k` acting as a “gate” where the expedition often ends,
+  - one huge `p_k` that is never affordable (or only initially), to verify correct skip behavior.
+- **Termination at specific positions:** craft cases where the stop happens at bay 1, bay `n`, and a middle bay to catch off-by-one in indexing and in applying `f_n` to move to bay 1.
+
+---
+
+### 3) Stress conditions (worst-case runtime / tricky dynamics)
+
+- **Huge number of iterations:** small fees (e.g., many `f_i = 1`) with `T = 10^18` can imply ~`10^18` moves. Any per-move simulation is infeasible.
+- **Multiple full laps with changing purchase pattern:** as credits decrease, some bays stop being affordable, so “shards bought per lap” can change over time; tests solutions that incorrectly assume a constant per-cycle behavior.
+- **Skewed distributions:** one very large fee late in the lap forces early termination unless enough money remains; stresses correctness of partial-lap handling and wrap-around.
+
+---
+
+### 4) Common implementation mistakes to target
+
+- **Wrong action order:** must attempt to buy first, then attempt to pay the fee. You can still buy at the final bay even if you cannot pay `f_i` afterward.
+- **Missing the last purchase:** when stopping because `T < f_i`, the purchase decision at that bay has already happened and must be counted if affordable.
+- **Forgetting “at most one shard per visit”:** some buggy solutions may buy multiple shards at a bay if `T ≥ k·p_i`; the statement allows **exactly one** per arrival, but you may buy again on later cycles.
+- **Wrap-around/indexing errors:** especially handling bay `n → 1`, and `n = 1`.
+- **Integer overflow / wrong integer type:**
+  - using 32-bit for `T`, running sums, or answer.
+  - summing `n` fees/prices into 32-bit (e.g., `2·10^5 * 10^9` needs 64-bit).
+  - any “cycle compression” arithmetic should be guarded with 128-bit in languages like C++ if intermediate products could exceed 64-bit due to incorrect formulas.
+- **Incorrect stopping condition:** stopping when you can’t buy (`T < p_i`) is wrong; expedition ends only when you can’t pay the fee.
+
+---
+
+### 5) Invalid input
+
+- Not applicable under given constraints (all values are positive and within bounds), so no invalid-input tests are needed.

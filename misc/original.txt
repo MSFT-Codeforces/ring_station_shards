@@ -1,0 +1,165 @@
+**Problem Statement**
+The XXI Berland Annual Fair will open soon. The fair has **n** booths placed on a circle and numbered **1** to **n** clockwise (booth **n** is adjacent to booth **1**).  
+The *i*-th booth sells candies for **a[i]** burles per candy, and each booth has an unlimited supply.
+
+Polycarp comes to the fair with **T** burles and follows this procedure:
+
+1. He starts at booth **1**.
+2. At each booth, if he has enough money to buy **exactly one** candy there (i.e. current money ≥ a[i]), he buys one immediately.
+3. Then he moves to the next booth clockwise (whether he bought a candy or not).
+
+Polycarp’s money only decreases, so eventually he will be unable to buy a candy at any booth and the process stops.
+
+Compute how many candies Polycarp will buy in total.
+
+**Input Format**
+- The first line contains two integers **n** and **T**  
+  (1 ≤ n ≤ 2·10^5, 1 ≤ T ≤ 10^18) — the number of booths and Polycarp’s initial money.
+- The second line contains **n** integers **a1, a2, ..., an**  
+  (1 ≤ ai ≤ 10^9) — the price of one candy at each booth.
+
+**Output Format**
+Print one integer — the total number of candies Polycarp will buy.
+
+**Examples**
+Sample Input 1
+```
+3 38
+5 2 5
+```
+Sample Output 1
+```
+10
+```
+
+Sample Input 2
+```
+5 21
+2 4 100 2 6
+```
+Sample Output 2
+```
+6
+```
+
+**Editorial**
+A direct simulation may take too long, because Polycarp can make many full rounds.
+
+Key observations:
+
+- Consider only the booths that are still “alive” (not removed).
+- If Polycarp arrives at some booth and cannot afford its candy, then he will never be able to buy from this booth later (money never increases). So such a booth can be removed permanently.
+- While there are alive booths, let:
+  - **S** be the total cost of buying one candy from every alive booth in one full круг (starting from the current position),
+  - **K** be the number of alive booths.
+  If **S ≤ T**, then Polycarp can complete full rounds. He can do `q = T / S` full rounds at once:
+  - answer increases by `q * K`
+  - `T` becomes `T % S`
+  This is the “fast-forward” step.
+- If **S > T**, Polycarp cannot finish even one full round. We then need to find how far he can go from the current position while the sum of prices of visited alive booths stays ≤ T.  
+  Using a Fenwick tree (BIT) for counts and sums, we can binary search the farthest reachable point in the next **n** positions:
+  - add the number of purchasable alive booths on that prefix to the answer,
+  - subtract their total cost from **T**,
+  - the next booth is unaffordable, so we remove it.
+
+Data structure:
+- Use two Fenwick trees over an array of length **2n** (duplicate the circle):
+  - one tree stores counts of alive booths (1/0),
+  - one tree stores sums of prices of alive booths.
+This allows cyclic segment queries as a normal range query on `[pos, pos+n)`.
+
+Complexity:
+- Each removal happens at most **n** times, each in `O(log n)`.
+- Each “fast-forward full rounds” step reduces **T** with a modulo operation and happens only a small number of times.
+Overall complexity is efficient for the given constraints (about `O((n + number_of_fast_forwards) · log n)`).
+
+**Code**
+```cpp
+#include <bits/stdc++.h>
+using namespace std;
+
+struct BIT {
+    int n;
+    vector<long long> bit;
+    BIT(int n = 0) { init(n); }
+
+    void init(int n_) {
+        n = n_;
+        bit.assign(n + 1, 0);
+    }
+
+    // add v at index idx (0-based)
+    void add(int idx, long long v) {
+        for (int i = idx + 1; i <= n; i += i & -i) bit[i] += v;
+    }
+
+    // sum of [0, r) (r is 0..n)
+    long long sumPrefix(int r) const {
+        long long res = 0;
+        for (int i = r; i > 0; i -= i & -i) res += bit[i];
+        return res;
+    }
+
+    // sum of [l, r)
+    long long sumRange(int l, int r) const {
+        return sumPrefix(r) - sumPrefix(l);
+    }
+};
+
+int main() {
+    ios::sync_with_stdio(false);
+    cin.tie(nullptr);
+
+    int n;
+    long long T;
+    cin >> n >> T;
+
+    vector<int> a(n);
+    BIT bitCnt(2 * n), bitSum(2 * n);
+
+    for (int i = 0; i < n; i++) {
+        cin >> a[i];
+        bitCnt.add(i, 1);
+        bitCnt.add(i + n, 1);
+        bitSum.add(i, a[i]);
+        bitSum.add(i + n, a[i]);
+    }
+
+    int pos = 0;          // current position (0-based)
+    int alive = n;        // number of alive booths
+    long long ans = 0;
+
+    while (alive > 0) {
+        long long totalCost = bitSum.sumRange(pos, pos + n);
+        if (totalCost > T) {
+            // Can't complete a full round: find farthest l such that cost(pos..l) <= T
+            int l = pos, r = pos + n;
+            while (r - l > 1) {
+                int m = (l + r) / 2;
+                if (bitSum.sumRange(pos, m) <= T) l = m;
+                else r = m;
+            }
+
+            ans += bitCnt.sumRange(pos, l);
+            T -= bitSum.sumRange(pos, l);
+
+            // The next booth (index l % n) is unaffordable now, remove it.
+            pos = l % n;
+            bitCnt.add(pos, -1);
+            bitCnt.add(pos + n, -1);
+            bitSum.add(pos, -a[pos]);
+            bitSum.add(pos + n, -a[pos]);
+            alive--;
+        } else {
+            // Can complete full rounds: fast-forward
+            long long cnt = bitCnt.sumRange(pos, pos + n);
+            long long rounds = T / totalCost;
+            ans += rounds * cnt;
+            T %= totalCost;
+        }
+    }
+
+    cout << ans << "\n";
+    return 0;
+}
+```

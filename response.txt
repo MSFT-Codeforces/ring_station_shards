@@ -1,0 +1,303 @@
+**1. Problem Understanding**
+
+There are $n$ bays arranged in a ring. The explorer starts at bay $1$ with $T$ credits and repeatedly visits bays in clockwise order.
+
+At bay $i$:
+
+1. If current credits $\ge p_i$, the explorer buys exactly one shard (credits decrease by $p_i$, shard count increases by $1$). Otherwise, no shard is bought.
+2. Then the explorer must pay the movement fee $f_i$ to move to the next bay clockwise.
+3. If the explorer cannot pay $f_i$, the process stops immediately.
+
+The goal is to compute the total number of shards purchased.
+
+---
+
+**2. Optimal Approach**
+
+Key observations:
+
+- Credits never increase. Therefore, if the explorer reaches a bay $i$ with credits $< p_i$, then they will never be able to buy at bay $i$ later. We can permanently mark that bay as not contributing to future purchase sums (it is “dead for buying”), while still always paying its movement fee $f_i$ when leaving it.
+- Movement fees are static. We precompute prefix sums of the duplicated fee array so that fee sums over any traversed segment can be computed in $O(1)$.
+- We need fast dynamic range queries over “alive” bays (still buyable):
+  - how many alive bays are in a segment (shards gained in bulk),
+  - the sum of their prices in a segment (cost to buy in bulk),
+  with point updates when a bay becomes dead.
+  This is handled by two Fenwick trees (BIT): `aliveCountFenwick` and `alivePriceFenwick`.
+- Because the bays form a ring, we duplicate the array to length $2n$, so any segment of up to $n$ consecutive bays becomes a normal interval in the duplicated indexing.
+
+Execution strategy from the current bay:
+
+1. Compute the cost of a full lap while buying once in every alive bay:
+   - Movement cost is constant: `fullLapFeeCost`.
+   - Alive purchase sum in the lap is queried as `alivePricesInLap`.
+   - If `fullLapFeeCost + alivePricesInLap <= credits`, we fast-forward many full laps at once, updating the answer by `lapCount * aliveBayCount`, then reduce `credits` by `lapCount * lapCost`.
+2. If a full lap is not affordable, we find the farthest reachable endpoint within the next $n$ bays using binary search on the monotone segment cost:
+   $$
+   \text{alivePriceFenwickSum} + \text{feePrefixSum} \le \text{credits}.
+   $$
+   We then apply that segment in bulk (both cost and shard gain).
+3. After the bulk move, we process the current bay exactly according to the rules:
+   - If it is alive and affordable, buy once.
+   - If it is alive but unaffordable, mark it dead and update both Fenwick trees at both duplicated positions.
+   - Then attempt to pay the movement fee; if not possible, stop.
+
+---
+
+**3. Code**
+```cpp
+#include <cstdint>
+#include <iostream>
+#include <vector>
+
+class FenwickTree {
+public:
+    /**
+     * @brief Constructs a Fenwick tree managing a fixed number of elements, initially all zeros.
+     *
+     * @param elementCount Number of elements the Fenwick tree will manage.
+     */
+    explicit FenwickTree(int elementCount) {
+        initialize(elementCount);
+    }
+
+    /**
+     * @brief Re-initializes the Fenwick tree with a new size, clearing all values.
+     *
+     * @param elementCount Number of elements the Fenwick tree will manage.
+     */
+    void initialize(int elementCount) {
+        size_ = elementCount;
+        tree_.assign(size_ + 1, 0);
+    }
+
+    /**
+     * @brief Adds a value to a position (0-based index).
+     *
+     * @param indexZeroBased Index in the range [0, size_).
+     * @param delta Value to add at the index.
+     */
+    void add(int indexZeroBased, int64_t delta) {
+        int indexOneBased = indexZeroBased + 1;
+        while (indexOneBased <= size_) {
+            tree_[indexOneBased] += delta;
+            indexOneBased += indexOneBased & -indexOneBased;
+        }
+    }
+
+    /**
+     * @brief Computes the prefix sum over indices [0, prefixEnd).
+     *
+     * @param prefixEnd Exclusive end of the prefix, in the range [0, size_].
+     * @return Sum of elements in [0, prefixEnd).
+     */
+    int64_t sumPrefix(int prefixEnd) const {
+        int64_t result = 0;
+        int indexOneBased = prefixEnd;
+        while (indexOneBased > 0) {
+            result += tree_[indexOneBased];
+            indexOneBased -= indexOneBased & -indexOneBased;
+        }
+        return result;
+    }
+
+    /**
+     * @brief Computes the range sum over indices [left, right).
+     *
+     * @param left Inclusive left boundary, in the range [0, size_].
+     * @param right Exclusive right boundary, in the range [0, size_].
+     * @return Sum of elements in [left, right).
+     */
+    int64_t sumRange(int left, int right) const {
+        return sumPrefix(right) - sumPrefix(left);
+    }
+
+private:
+    int size_ = 0;
+    std::vector<int64_t> tree_;
+};
+
+/**
+ * @brief Computes the sum of movement fees over a prefix array on [left, right).
+ *
+ * @param feePrefix Prefix sums of duplicated fees.
+ * @param left Inclusive left boundary.
+ * @param right Exclusive right boundary.
+ * @return Sum of fees in [left, right).
+ */
+static int64_t computeFeeSumRange(const std::vector<int64_t>& feePrefix, int left, int right) {
+    return feePrefix[right] - feePrefix[left];
+}
+
+/**
+ * @brief Reads input, simulates the expedition using fast-forwarding and Fenwick trees, and prints total shards.
+ *
+ * @return Exit code.
+ */
+int main() {
+    std::ios::sync_with_stdio(false);
+    std::cin.tie(nullptr);
+
+    int bayCount = 0;
+    int64_t credits = 0;
+    std::cin >> bayCount >> credits;
+
+    std::vector<int> pricePerBay(bayCount);
+    std::vector<int> feePerBay(bayCount);
+
+    for (int bayIndex = 0; bayIndex < bayCount; bayIndex++) {
+        std::cin >> pricePerBay[bayIndex];
+    }
+    for (int bayIndex = 0; bayIndex < bayCount; bayIndex++) {
+        std::cin >> feePerBay[bayIndex];
+    }
+
+    const int duplicatedCount = 2 * bayCount;
+
+    // Prefix sums of duplicated movement fees for O(1) range fee queries.
+    std::vector<int64_t> feePrefix(duplicatedCount + 1, 0);
+    for (int duplicatedIndex = 0; duplicatedIndex < duplicatedCount; duplicatedIndex++) {
+        feePrefix[duplicatedIndex + 1] = feePrefix[duplicatedIndex] + feePerBay[duplicatedIndex % bayCount];
+    }
+    const int64_t fullLapFeeCost = feePrefix[bayCount];
+
+    FenwickTree aliveCountFenwick(duplicatedCount);
+    FenwickTree alivePriceFenwick(duplicatedCount);
+
+    std::vector<char> isAlive(bayCount, 1);
+    int aliveBayCount = bayCount;
+
+    for (int bayIndex = 0; bayIndex < bayCount; bayIndex++) {
+        aliveCountFenwick.add(bayIndex, 1);
+        aliveCountFenwick.add(bayIndex + bayCount, 1);
+        alivePriceFenwick.add(bayIndex, pricePerBay[bayIndex]);
+        alivePriceFenwick.add(bayIndex + bayCount, pricePerBay[bayIndex]);
+    }
+
+    int currentBayIndex = 0;
+    int64_t totalShardsBought = 0;
+
+    while (aliveBayCount > 0) {
+        const int currentDuplicatedIndex = currentBayIndex;
+        const int lapEndDuplicatedIndex = currentDuplicatedIndex + bayCount;
+
+        const int64_t alivePricesInLap = alivePriceFenwick.sumRange(currentDuplicatedIndex, lapEndDuplicatedIndex);
+        const int64_t lapCost = fullLapFeeCost + alivePricesInLap;
+
+        // Fast-forward full laps when possible.
+        if (lapCost <= credits) {
+            const int64_t lapCount = credits / lapCost;
+
+            __int128 gainedShards = static_cast<__int128>(lapCount) * static_cast<__int128>(aliveBayCount);
+            __int128 spentCredits = static_cast<__int128>(lapCount) * static_cast<__int128>(lapCost);
+
+            totalShardsBought += static_cast<int64_t>(gainedShards);
+            credits -= static_cast<int64_t>(spentCredits);
+            continue;
+        }
+
+        // Full lap is not possible: jump to the farthest reachable point within the next bayCount bays.
+        int feasibleLeft = currentDuplicatedIndex;
+        int infeasibleRight = currentDuplicatedIndex + bayCount + 1;
+
+        const int64_t baseAlivePricePrefix = alivePriceFenwick.sumPrefix(currentDuplicatedIndex);
+
+        while (infeasibleRight - feasibleLeft > 1) {
+            const int candidateMiddle = (feasibleLeft + infeasibleRight) / 2;
+
+            const int64_t buyCost = alivePriceFenwick.sumPrefix(candidateMiddle) - baseAlivePricePrefix;
+            const int64_t moveCost = computeFeeSumRange(feePrefix, currentDuplicatedIndex, candidateMiddle);
+
+            if (buyCost + moveCost <= credits) {
+                feasibleLeft = candidateMiddle;
+            } else {
+                infeasibleRight = candidateMiddle;
+            }
+        }
+
+        const int farthestReachableDuplicatedIndex = feasibleLeft;
+
+        if (farthestReachableDuplicatedIndex > currentDuplicatedIndex) {
+            const int64_t buyCost = alivePriceFenwick.sumRange(currentDuplicatedIndex, farthestReachableDuplicatedIndex);
+            const int64_t moveCost = computeFeeSumRange(feePrefix, currentDuplicatedIndex, farthestReachableDuplicatedIndex);
+            const int64_t gainedShards = aliveCountFenwick.sumRange(currentDuplicatedIndex, farthestReachableDuplicatedIndex);
+
+            totalShardsBought += gainedShards;
+            credits -= (buyCost + moveCost);
+            currentBayIndex = farthestReachableDuplicatedIndex % bayCount;
+        }
+
+        // Apply local rules at the current bay.
+        if (isAlive[currentBayIndex]) {
+            if (credits >= pricePerBay[currentBayIndex]) {
+                credits -= pricePerBay[currentBayIndex];
+                totalShardsBought += 1;
+            } else {
+                // Permanently not buyable: remove the bay from future purchase sums.
+                isAlive[currentBayIndex] = 0;
+                aliveBayCount--;
+
+                aliveCountFenwick.add(currentBayIndex, -1);
+                aliveCountFenwick.add(currentBayIndex + bayCount, -1);
+                alivePriceFenwick.add(currentBayIndex, -pricePerBay[currentBayIndex]);
+                alivePriceFenwick.add(currentBayIndex + bayCount, -pricePerBay[currentBayIndex]);
+
+                if (aliveBayCount == 0) {
+                    break;
+                }
+            }
+        }
+
+        // Try to move to the next bay.
+        if (credits < feePerBay[currentBayIndex]) {
+            break;
+        }
+        credits -= feePerBay[currentBayIndex];
+        currentBayIndex = (currentBayIndex + 1) % bayCount;
+    }
+
+    std::cout << totalShardsBought << "\n";
+    return 0;
+}
+```
+
+**4. Code Explanation**
+
+- `feePrefix` stores prefix sums of the duplicated movement fees, so `computeFeeSumRange(feePrefix, left, right)` returns the movement cost for leaving each bay in the segment $[left, right)$.
+- `alivePriceFenwick` stores $p_i$ for bays that are still alive (buyable) and $0$ for dead bays, in both duplicated positions. This allows querying `alivePricesInLap` and any segment buy cost quickly.
+- `aliveCountFenwick` stores $1$ for alive bays and $0$ for dead bays, again duplicated. This allows bulk counting of how many shards are bought when traversing a segment.
+
+Loop behavior:
+
+1. Compute `lapCost = fullLapFeeCost + alivePricesInLap`.
+2. If `lapCost <= credits`, compute `lapCount = credits / lapCost` and fast-forward:
+   - add `lapCount * aliveBayCount` to `totalShardsBought`,
+   - subtract `lapCount * lapCost` from `credits`.
+3. Otherwise, binary search the farthest reachable endpoint within the next `bayCount` bays using the monotone condition:
+   `buyCost + moveCost <= credits`.
+4. Apply the reachable segment in bulk, then process the current bay locally:
+   - buy if affordable,
+   - else mark it dead (update both Fenwick trees),
+   then attempt to pay the movement fee.
+
+Example (Sample 2):
+- Input: $n=3$, $T=10$, $p=[2,5,4]$, $f=[1,1,1]$.
+- The explorer buys at bay 1 (credits $8$), moves (credits $7$), cannot buy at bay 2 (price $5$ is affordable actually, so buys: credits $2$), moves (credits $1$), cannot buy at bay 3 (price $4$), moves (credits $0$), then cannot move from bay 1 (needs $1$). Total shards bought is $2$.
+
+---
+
+**5. Time and Space Complexity**
+
+- Each bay becomes dead at most once, so there are $O(n)$ updates to the Fenwick trees.
+- Each time a full lap is not possible, the algorithm performs one binary search with Fenwick queries, costing $O(\log^2 n)$. The number of such iterations is at most $O(n)$ because each iteration either kills an alive bay or terminates.
+- Fast-forwarding full laps is $O(1)$ per activation and prevents iterating through enormous numbers of laps.
+
+Therefore:
+
+- Time complexity: $O(n\log^2 n)$
+- Space complexity: $O(n)$
+
+---
+
+**6. Conclusion**
+
+The solution avoids step-by-step simulation by (1) permanently removing bays that can no longer be bought from, (2) fast-forwarding whole affordable laps, and (3) using Fenwick trees plus binary search to jump across the farthest reachable segment when a full lap is not affordable. This achieves the required performance for large $n$ and very large $T$.

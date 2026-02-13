@@ -1,0 +1,15 @@
+{
+  "title": "Ring Station Shards",
+  "tags": [
+    "Basic Data Structures",
+    "Arrays and Lists",
+    "Searching Algorithms",
+    "Greedy Algorithms",
+    "Algorithm Complexity and Big O Notation"
+  ],
+  "model_breaking": true,
+  "time": 1,
+  "space": 32,
+  "new_colab_link": "https://colab.research.google.com/drive/1229E9ELhhsrmM-_rA0P-nmDLaX1UtCSA",
+  "github_link": "https://github.com/MSFT-Codeforces/ring_station_shards"
+}

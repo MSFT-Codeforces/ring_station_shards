@@ -1,0 +1,290 @@
+# Problem — Data Shards on the Ring Station
+
+A derelict space station has **n** docking bays arranged in a ring, numbered **1..n** clockwise (bay **n** leads to bay **1**).
+
+- At bay **i**, you may buy **exactly one** *data shard* per visit (the bay has unlimited stock), costing **p[i]** credits.
+- To travel clockwise from bay **i** to the next bay, you must pay an airlock fee **f[i]** credits  
+  (from **i → i+1**, and **n → 1**).
+
+An explorer starts at bay **1** with **T** credits and repeats:
+
+1. If they have at least **p[i]**, they buy **one** shard (spend **p[i]**). Otherwise they buy nothing.
+2. If they have at least **f[i]**, they pay **f[i]** and move to the next bay clockwise.
+3. If they cannot pay **f[i]**, the expedition ends immediately.
+
+Compute how many data shards are bought in total.
+
+---
+
+## Input Format
+- First line: integers **n** and **T**  
+  (1 ≤ n ≤ 2·10^5, 1 ≤ T ≤ 10^18)
+- Second line: **n** integers **p1..pn**  
+  (1 ≤ pi ≤ 10^9)
+- Third line: **n** integers **f1..fn**  
+  (1 ≤ fi ≤ 10^9)
+
+## Output Format
+Print one integer: the total number of shards purchased.
+
+---
+
+## Sample Tests
+
+### Sample 1
+**Input**
+```
+1 20
+5
+3
+```
+**Output**
+```
+2
+```
+
+### Sample 2
+**Input**
+```
+3 10
+2 5 4
+1 1 1
+```
+**Output**
+```
+2
+```
+
+### Sample 3
+**Input**
+```
+2 100
+3 4
+1 2
+```
+**Output**
+```
+20
+```
+
+---
+
+# Editorial (Complete)
+
+## 1) “Dead” bays: once too expensive, always too expensive
+Credits never increase. So if at some visit to bay **i** we have `credits < p[i]`, then we will **never** be able to buy a shard there later.
+
+Therefore we can permanently mark such a bay as **dead**:
+- dead bay contributes **0** purchase cost and **0** shard count in future “bulk” computations,
+- but its travel fee **f[i]** is still paid whenever we leave it.
+
+So over time only the set of “alive” bays changes.
+
+---
+
+## 2) Fast-forward full loops when possible
+Let:
+- `W = sum(f[i])` (travel cost of one full clockwise lap; constant),
+- `S = sum(p[i]) over alive bays` (buy-one-per-alive-bay cost in one lap; changes),
+- `K = number of alive bays` (changes).
+
+If `W + S <= T`, then the explorer can complete a full lap while buying once in every alive bay:
+- cost per lap: `W + S`
+- shards gained per lap: `K`
+
+So we can jump:
+- `q = T / (W + S)`
+- `answer += q * K`
+- `T %= (W + S)`
+
+This prevents simulating huge numbers of rotations.
+
+---
+
+## 3) When a full loop is impossible: jump to the next blocking bay
+If `W + S > T`, a full “buy everywhere alive + walk” lap is not affordable.
+
+From current position `pos`, consider moving through a segment of consecutive bays in the next `n` steps (at most one lap). For any segment `[pos, m)` (in a *linearized* representation), the cost to:
+- buy one shard at every alive bay inside the segment, and
+- pay every travel fee to exit each bay in the segment
+
+is:
+```
+cost(pos, m) = alivePriceSum(pos, m) + feeSum(pos, m)
+```
+This cost is monotone with `m`, so we can **binary search** the maximum reachable `m` with `cost(pos, m) <= T`, apply it at once, and land at bay `m`.
+
+Now at the current bay:
+- if it is alive but `T < p[bay]`, we mark it **dead** (this must happen at most `n` times total),
+- otherwise if `T >= p[bay]`, buy one shard,
+- then attempt to pay its exit fee; if impossible, we stop.
+
+Key efficiency fact: in the “full loop impossible” mode, each iteration either:
+- kills at least one alive bay, or
+- ends the process.
+
+So there are at most `n + 1` such iterations.
+
+---
+
+## 4) Data structures
+We need fast range queries over a circular array with deletions (alive/dead).
+
+Trick: **duplicate** the bays to length `2n`, turning any “next `n` bays from pos” interval into a normal interval `[pos, pos+n)`.
+
+Maintain:
+- Fenwick tree `BIT_sum` over `2n` storing `p[i]` for alive bays (else 0),
+- Fenwick tree `BIT_cnt` over `2n` storing 1 for alive bays (else 0),
+- prefix sums of duplicated fees `f` to answer `feeSum(l,r)` in O(1).
+
+All updates are point updates (when a bay becomes dead, update both copies).
+
+---
+
+## 5) Complexity
+- Each bay dies at most once ⇒ ≤ `n` updates.
+- Each “hard” iteration does a binary search with BIT queries ⇒ `O(log^2 n)` each.
+
+Total:
+- **Time:** `O(n log^2 n)`
+- **Memory:** `O(n)`
+
+---
+
+# Reference Implementation (C++17)
+
+```cpp
+#include <bits/stdc++.h>
+using namespace std;
+
+struct BIT {
+    int n;
+    vector<long long> bit;
+    BIT(int n = 0) { init(n); }
+
+    void init(int n_) {
+        n = n_;
+        bit.assign(n + 1, 0);
+    }
+
+    // add value v at index idx (0-based)
+    void add(int idx, long long v) {
+        for (int i = idx + 1; i <= n; i += i & -i) bit[i] += v;
+    }
+
+    // sum of [0, r), r in [0..n]
+    long long sumPrefix(int r) const {
+        long long res = 0;
+        for (int i = r; i > 0; i -= i & -i) res += bit[i];
+        return res;
+    }
+
+    // sum of [l, r)
+    long long sumRange(int l, int r) const {
+        return sumPrefix(r) - sumPrefix(l);
+    }
+};
+
+int main() {
+    ios::sync_with_stdio(false);
+    cin.tie(nullptr);
+
+    int n;
+    long long T;
+    cin >> n >> T;
+
+    vector<int> p(n), f(n);
+    for (int i = 0; i < n; i++) cin >> p[i];
+    for (int i = 0; i < n; i++) cin >> f[i];
+
+    // Prefix sums of duplicated fees for O(1) feeSum on [l, r)
+    vector<long long> prefF(2 * n + 1, 0);
+    for (int i = 0; i < 2 * n; i++) {
+        prefF[i + 1] = prefF[i] + f[i % n];
+    }
+    auto feeSum = [&](int l, int r) -> long long {
+        return prefF[r] - prefF[l];
+    };
+    long long totalWalk = prefF[n]; // W
+
+    // BITs over duplicated array for alive bays
+    BIT bitCnt(2 * n), bitSum(2 * n);
+    vector<char> alive(n, 1);
+    int aliveLeft = n;
+
+    for (int i = 0; i < n; i++) {
+        bitCnt.add(i, 1);
+        bitCnt.add(i + n, 1);
+        bitSum.add(i, p[i]);
+        bitSum.add(i + n, p[i]);
+    }
+
+    long long ans = 0;
+    int pos = 0; // current bay, 0-based
+
+    while (aliveLeft > 0) {
+        long long aliveSumLap = bitSum.sumRange(pos, pos + n); // S
+        long long lapCost = totalWalk + aliveSumLap;           // W + S
+
+        // Fast-forward full laps
+        if (lapCost <= T) {
+            long long q = T / lapCost;
+            ans += (long long)((__int128)q * aliveLeft);
+            T   -= (long long)((__int128)q * lapCost);
+            continue;
+        }
+
+        // Binary search maximum m in [pos, pos+n] such that
+        // bitSum(pos,m) + feeSum(pos,m) <= T
+        int lo = pos, hi = pos + n + 1; // lo feasible, hi infeasible (exclusive)
+        long long basePrefix = bitSum.sumPrefix(pos);
+
+        while (hi - lo > 1) {
+            int mid = (lo + hi) / 2;
+            long long buyCost = bitSum.sumPrefix(mid) - basePrefix;
+            long long moveCost = feeSum(pos, mid);
+            if (buyCost + moveCost <= T) lo = mid;
+            else hi = mid;
+        }
+
+        int m = lo;
+
+        // Apply segment [pos, m)
+        if (m > pos) {
+            long long buyCost = bitSum.sumRange(pos, m);
+            long long moveCost = feeSum(pos, m);
+            long long got = bitCnt.sumRange(pos, m);
+
+            ans += got;
+            T -= (buyCost + moveCost);
+            pos = m % n;
+        } else {
+            pos %= n;
+        }
+
+        // Process the current bay pos as per rules
+        if (alive[pos] && T >= p[pos]) {
+            T -= p[pos];
+            ans++;
+        } else if (alive[pos]) {
+            // Can't afford now => will never afford later => kill the bay
+            alive[pos] = 0;
+            aliveLeft--;
+            bitCnt.add(pos, -1);
+            bitCnt.add(pos + n, -1);
+            bitSum.add(pos, -p[pos]);
+            bitSum.add(pos + n, -p[pos]);
+
+            if (aliveLeft == 0) break;
+        }
+
+        // Try to move to next bay
+        if (T < f[pos]) break;
+        T -= f[pos];
+        pos = (pos + 1) % n;
+    }
+
+    cout << ans << "\n";
+    return 0;
+}
+```

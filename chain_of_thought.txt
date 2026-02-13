@@ -1,0 +1,129 @@
+**[section_01]**
+Building a precise mental model of the expedition rules
+**[atomic_01_01]**
+The station consists of $n$ bays arranged in a directed cycle. Bays are numbered $1$ to $n$ clockwise, and movement is deterministic: from bay $i$ the next bay is $i+1$, with bay $n$ leading to bay $1$. The explorer cannot choose to change direction or skip bays; the only possible next location is the immediate clockwise neighbor.
+**[atomic_01_02]**
+The explorer starts at bay $1$ with exactly $T$ credits. Credits only ever decrease, because both buying a shard and paying an airlock fee spend credits, and there is no action that increases credits. This “non-increasing credits” property is fundamental to how the expedition evolves over time.
+**[atomic_01_03]**
+At each visit to bay $i$, the explorer has a current credit amount $T_{\text{cur}}$. If $T_{\text{cur}} \ge p_i$, they buy exactly one shard and spend $p_i$ credits. If $T_{\text{cur}} < p_i$, they buy nothing. There is no option to buy multiple shards on the same visit, and there is no option to buy “fractionally” or to negotiate the price.
+**[atomic_01_04]**
+After the optional purchase step at bay $i$, the explorer attempts to leave bay $i$ by paying the airlock fee $f_i$. If they can pay it (i.e., have at least $f_i$ credits at that time), they spend $f_i$ and move to the next bay. If they cannot pay $f_i$, the expedition ends immediately at bay $i$, and no further purchases or moves occur.
+**[atomic_01_05]**
+The ordering “buy first, then try to move” is part of the rules and cannot be rearranged. In particular, a situation can occur where $T_{\text{cur}} \ge p_i$ but $T_{\text{cur}} - p_i < f_i$; in that case the explorer buys a shard and then gets stuck, ending the expedition. The required output is the total number of shards bought across the entire expedition.
+
+**[section_02]**
+Listing edge cases and test scenarios to validate behavior
+**[atomic_02_01]**
+Single-bay ring ($n=1$): the explorer repeatedly revisits bay $1$. Each “round” is: possibly buy one shard for $p_1$, then possibly pay $f_1$ to return to bay $1$. The expedition ends the first time the explorer cannot pay $f_1$ after the purchase decision at bay $1$. This case is useful for confirming correct handling of the $n \to 1$ wrap.
+**[atomic_02_02]**
+Immediate stop at the start due to movement fee: if initially $T < f_1$, then regardless of whether a purchase happens (it might not if also $T < p_1$), the explorer cannot leave bay $1$ and the expedition ends at once. This scenario ensures the termination condition is applied correctly.
+**[atomic_02_03]**
+A bay that is never affordable to buy: if $p_i$ is larger than all credits the explorer ever has upon reaching bay $i$, then purchases at that bay never occur, but the explorer may still traverse it if the fee $f_i$ remains affordable. This tests the distinction between “can buy” and “can move.”
+**[atomic_02_04]**
+Buying causes immediate termination: choose values such that at some bay $i$, the explorer arrives with $T_{\text{cur}} = p_i$ and $f_i \ge 1$. The explorer buys (since $T_{\text{cur}} \ge p_i$), then has $0$ credits and cannot pay $f_i$, ending immediately. This emphasizes that purchasing can reduce the ability to move forward.
+**[atomic_02_05]**
+Large $T$ with tiny costs: for example, many $p_i = 1$ and $f_i = 1$ and $T$ near $10^{18}$. The number of visits/purchases can be enormous, so this scenario highlights whether an implementation can handle very long expeditions without iterating once per move.
+**[atomic_02_06]**
+Mixed affordability across bays: alternating expensive $p_i$ and cheap $f_i$ can create a situation where the explorer continues moving for a long time but gradually stops buying at more and more bays. This checks that skipping purchases does not affect fee payments and that the expedition can continue even when buying becomes rare.
+**[atomic_02_07]**
+Wrap-around reachability: build a scenario where after some moves the explorer is near bay $n$, and then the next traversed segment crosses from $n$ back to $1$. This helps detect circular indexing mistakes, because the visited order becomes $n, 1, 2, \dots$.
+
+**[section_03]**
+Implementing direct step-by-step simulation
+**[atomic_03_01]**
+The most naive approach is to simulate the expedition exactly as stated. Maintain the current bay index $i$ and current credits $T_{\text{cur}}$. On each iteration: if $T_{\text{cur}} \ge p_i$ then increment the answer and subtract $p_i$; then if $T_{\text{cur}} \ge f_i$ subtract $f_i$ and advance $i$ clockwise; otherwise stop.
+**[atomic_03_02]**
+This method is straightforward to reason about because it mirrors the problem statement. It naturally respects the forced ordering (purchase decision before movement decision), handles the wrap from bay $n$ to bay $1$, and correctly stops the moment a fee cannot be paid.
+**[atomic_03_03]**
+The issue appears when considering how many iterations can occur. Since every cost $p_i$ and $f_i$ is at least $1$, the credits can decrease by only $1$ per step in favorable cases. That means the number of iterations can be as large as $\Theta(T)$.
+**[atomic_03_04]**
+With $T$ up to $10^{18}$, $\Theta(T)$ iterations is not feasible. The time complexity is $O(M)$ where $M$ is the number of visits/moves, and $M$ can be on the order of $10^{18}$. Space usage is small, but runtime makes this approach unusable.
+**[atomic_03_05]**
+This failure indicates that any workable approach must avoid doing work proportional to the number of moves. The expedition contains repeated patterns (cycling around the ring) that must be aggregated or “fast-forwarded” without simulating each individual bay visit.
+
+**[section_04]**
+Simulating with “permanently unaffordable” bays but still scanning full laps
+**[atomic_04_01]**
+A first conceptual refinement is to use the fact that credits never increase. If at some time the explorer reaches bay $i$ with $T_{\text{cur}} < p_i$, then on every future visit to bay $i$, the credits will be $\le T_{\text{cur}}$, so buying there will never become possible later. This motivates treating that bay as “permanently not buyable” for the remainder of the expedition.
+**[atomic_04_02]**
+With this idea, we can attempt a lap-based simulation: repeatedly try to go around the ring once, and for each bay decide whether a purchase occurs (only if it is still buyable and affordable at that moment) and always pay the fee if possible. If a bay becomes permanently not buyable, we remember it and skip purchase attempts there in future laps.
+**[atomic_04_03]**
+The number of times a bay transitions from “buyable” to “not buyable” is at most $n$ (each bay can cross that threshold once). This seems promising because it suggests the expedition’s “state changes” are limited, even if the number of physical moves is huge.
+**[atomic_04_04]**
+Despite the bounded number of state changes, this approach can still do too much work. If we scan all $n$ bays in a lap to determine what happens (and to discover which bays newly become not buyable), then each state-change phase can cost $O(n)$ work. With up to $O(n)$ such phases, the total becomes $O(n^2)$.
+**[atomic_04_05]**
+For $n = 2 \cdot 10^5$, $O(n^2)$ is about $4 \cdot 10^{10}$ operations, which is not realistic. The approach improved over $O(T)$ by removing dependence on the potentially enormous number of moves, but it still fails because “work per phase” remains too large.
+
+**[section_05]**
+Reducing per-phase scanning using square-root decomposition
+**[atomic_05_01]**
+The $O(n^2)$ bottleneck comes from repeatedly scanning long stretches of bays to compute how far the explorer can go with remaining credits and how many purchases occur. To reduce work per phase, we consider grouping bays into blocks of size about $\sqrt{n}$ and maintaining aggregated information per block.
+**[atomic_05_02]**
+Within each block, we maintain (a) the sum of $p_i$ over bays that are still considered buyable, and (b) the count of such bays. Separately, movement fees $f_i$ are static and can be handled with a prefix sum array, so the remaining dynamic difficulty is purchases. When a bay becomes permanently not buyable, we update the corresponding block’s sum and count.
+**[atomic_05_03]**
+To find how far the explorer can proceed from a position without exceeding $T_{\text{cur}}$, we can attempt to consume whole blocks at a time: check whether the total cost of traversing a full block (block’s buyable-price sum plus the fees across that block’s edges) fits. If it fits, we “take” the block; otherwise, we drill down and scan inside that block linearly to find the exact stopping point.
+**[atomic_05_04]**
+This reduces the work of one “advance decision” to roughly $O(\sqrt{n})$ block checks plus $O(\sqrt{n})$ within-block scanning in the worst case. Since each bay can become permanently not buyable at most once and these events bound the number of hard phases, the total time becomes about $O(n\sqrt{n})$ (or $O(n\sqrt{n} + n)$), with space $O(n)$.
+**[atomic_05_05]**
+Although $O(n\sqrt{n})$ is strictly better than $O(n^2)$, it is still too slow for $n = 2 \cdot 10^5$ (on the order of $10^8$ to $10^9$ operations depending on constants and how often within-block scans occur). This suggests we need polylogarithmic range queries and updates, not $\sqrt{n}$-level work.
+
+**[section_06]**
+Maintaining dynamic range sums with Fenwick trees and fast-forwarding full laps
+**[atomic_06_01]**
+To improve from $\sqrt{n}$ per step to polylogarithmic, we need a data structure that supports:
+- Point updates when a bay becomes permanently not buyable for purchasing.
+- Range queries to compute (a) total purchase cost over “still buyable” bays in an interval, and (b) how many such bays exist in the interval (to count shards gained when traversing that interval).
+Fenwick trees (BITs) provide point update and prefix sum in $O(\log n)$, which yields range sums in $O(\log n)$.
+**[atomic_06_02]**
+We keep two BITs over the bays:
+1. A “count BIT” storing $1$ if a bay is still buyable, else $0$.
+2. A “sum BIT” storing $p_i$ if a bay is still buyable, else $0$.
+When bay $i$ becomes permanently not buyable, we apply point updates subtracting $1$ and subtracting $p_i$.
+**[atomic_06_03]**
+Movement fees $f_i$ do not depend on buyability and are always paid when leaving a bay. Therefore, we precompute prefix sums of the fee array to answer any fee sum over an interval in $O(1)$. This separates the dynamic “purchase part” from the static “movement part.”
+**[atomic_06_04]**
+Because the station is a ring, we linearize intervals by duplicating indices to length $2n$. Any “next $n$ bays starting from current position” becomes a normal interval $[pos, pos+n)$ in the duplicated array. To keep queries correct, every bay’s buyability contribution is stored in both copies (index $i$ and index $i+n$), and updates are applied to both copies.
+**[atomic_06_05]**
+We also exploit repeated full laps. Let:
+- $W = \sum_{i=1}^n f_i$, the fee cost of one complete lap (constant),
+- $S$, the sum of $p_i$ over bays that are still buyable within the next $n$ bays (queried from the sum BIT),
+- $K$, the number of bays that are still buyable (maintained as a counter).
+If the explorer can afford a “standard lap” cost $W+S$, then they can complete that lap while buying once in every still-buyable bay, gaining $K$ shards. So we can fast-forward:
+$$
+q = \left\lfloor \frac{T_{\text{cur}}}{W+S} \right\rfloor,\quad
+\text{answer} \mathrel{+}= qK,\quad
+T_{\text{cur}} \mathrel{\%}= (W+S).
+$$
+This removes dependence on potentially huge numbers of laps.
+**[atomic_06_06]**
+When $W+S > T_{\text{cur}}$, a full lap is not affordable, so we need to find how far we can go within at most the next $n$ bays. Define the cost to traverse a prefix interval $[pos, m)$ as:
+$$
+\text{cost}(pos,m) = \text{buySum}(pos,m) + \text{feeSum}(pos,m).
+$$
+Here $\text{buySum}$ comes from the sum BIT in $O(\log n)$, and $\text{feeSum}$ comes from the fee prefix sums in $O(1)$. This cost is nondecreasing in $m$, enabling binary search for the maximum reachable $m$.
+**[atomic_06_07]**
+A single binary search over $m \in [pos, pos+n]$ uses $O(\log n)$ iterations, each requiring BIT queries, giving $O(\log^2 n)$ time for this “jump.” Once we pick the maximal reachable $m$, we can bulk-apply the interval:
+- Add $\text{count}(pos,m)$ from the count BIT to the answer (shards gained).
+- Subtract $\text{buySum}(pos,m) + \text{feeSum}(pos,m)$ from credits.
+Then the explorer is at position $m \bmod n$.
+**[atomic_06_08]**
+After the bulk jump, we still must apply the expedition rules at the current bay exactly: buy one shard if affordable; if the bay is still buyable but not affordable, mark it permanently not buyable (point updates and decrement $K$); then attempt to pay the exit fee and stop if impossible. Importantly, in the “cannot afford a full lap” regime, each iteration either makes at least one bay permanently not buyable or terminates the expedition, so there are at most $O(n)$ such iterations. Overall complexity becomes $O(n\log^2 n)$ time and $O(n)$ space, which is a strict improvement over $O(n\sqrt{n})$.
+
+**[section_07]**
+Checking correctness invariants and implementation-sensitive corner conditions
+**[atomic_07_01]**
+Binary search correctness relies on monotonicity: for fixed $pos$, the function
+$$
+g(m) = \text{buySum}(pos,m) + \text{feeSum}(pos,m)
+$$
+must be nondecreasing in $m$. This holds because extending the interval by one bay adds a fee $\ge 1$ and adds either $p_i$ (if still buyable) or $0$ (if not). Ensuring “dead” bays contribute exactly $0$ purchase cost and never negative values is essential to preserve this property.
+**[atomic_07_02]**
+Correctness on the ring depends on consistent handling of wrap-around intervals. Duplicating to length $2n$ avoids special-casing circular ranges, but only if every update to bay $i$ is mirrored at index $i+n$. A missed mirrored update can produce correct results for some starting positions and incorrect results for others, making it a high-risk bug.
+**[atomic_07_03]**
+Care is needed to avoid double counting purchases. Purchases from a bulk-applied interval $[pos,m)$ correspond to “buy once at each still-buyable bay encountered in that traversed segment.” After landing at $m \bmod n$, the explorer has not yet processed the buy decision at that current bay as part of the interval (since the interval is half-open), so exactly one local buy decision remains to be applied.
+**[atomic_07_04]**
+The forced ordering “buy then move” must be preserved even in optimized steps. In particular, after arriving at a bay, if the explorer has enough credits for $p_i$ they must buy (increasing the shard count) even if doing so prevents paying $f_i$ and causes termination. Any logic that implicitly assumes “skip buying to keep moving” would contradict the rules.
+**[atomic_07_05]**
+Large-number arithmetic can overflow 64-bit intermediates when computing expressions like $q(W+S)$ or $qK$, where $q$ may be large. Even when the final answer fits in signed 64-bit, intermediate products may not. Using wider intermediates (conceptually 128-bit) for multiplications prevents silent overflow and preserves correctness for extreme inputs.
+**[atomic_07_06]**
+A small but effective regression test set should cover: $n=1$ looping behavior; immediate termination due to $f_1$; “buy then stuck” cases; mixed arrays where some bays quickly become permanently not buyable; and wrap-around traversal. These tests collectively stress ordering, termination, circular indexing, and the interaction between bulk jumps and local per-bay processing.
